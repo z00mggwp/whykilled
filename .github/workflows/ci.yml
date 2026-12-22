@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check || { cargo fmt; git diff; exit 1; }
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: shellcheck tests/real.sh
+
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+      - run: sh tests/real.sh target/release/whykilled
+
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.74 --profile minimal && cargo +1.74 build --locked
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, real, oldest-rust]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build without libc of the system, so that it runs on every Linux
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+          mkdir dist
+          for arch in x86_64 aarch64; do
+            cargo build --release --locked --target $arch-unknown-linux-musl
+            cp target/$arch-unknown-linux-musl/release/whykilled dist/whykilled-$arch
+          done
+          file dist/*
+          docker run --rm -v "$PWD/dist:/d:ro" alpine /d/whykilled-x86_64 --version
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "See the README for how to use it."
+        env:
+          GH_TOKEN: ${{ github.token }}

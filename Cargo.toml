@@ -1,0 +1,15 @@
+[package]
+name = "whykilled"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+license = "MIT"
+description = "Tells why Linux killed your program: which memory limit was reached and what used the memory"
+repository = "https://github.com/z00mggwp/whykilled"
+keywords = ["oom", "linux", "docker", "memory", "137"]
+categories = ["command-line-utilities"]
+
+[profile.release]
+lto = true
+strip = true
+panic = "abort"
